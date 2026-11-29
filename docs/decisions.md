@@ -811,3 +811,37 @@ When triggered, the expert sees only the questions concerned, the filings and th
 **Limits.** L21.
 
 **Amends D36:** the human labeler is no longer planned. A human is used only through this decision.
+
+---
+
+## Part J. Day 1 build (2026-11-28)
+
+### D44. How ingestion is implemented
+
+**Decision.**
+- **HTTP.** `httpx`, with a client that refuses to run without a User-Agent containing a contact address. Requests are at least 0.25 seconds apart. Errors 429 and 5xx are retried up to 5 times, honouring `Retry-After` or otherwise waiting 2, 4, 8 seconds and so on, capped at 60. Other errors fail at once.
+- **Snapshot.** Each body must parse as JSON before it is written. Files go to `data/raw/<freeze_date>/companyfacts/`, and an existing file is never overwritten. Checksums are merged into `data/checksums.sha256`, and an already recorded file cannot be recorded again.
+- **raw_facts.** One row per reported fact, from every taxonomy in the file. The original JSON number is kept as text in `val_text`, parsed with Python's `Decimal` so nothing is rounded. `val` is a `DECIMAL(38,6)` copy for queries. Each row records its source file and that file's SHA-256.
+- **Incremental key.** The company plus the accession number: facts whose accession is already stored for that CIK are skipped.
+- **Bulk insert.** Rows are written to a temporary newline-delimited JSON file and inserted with DuckDB's `read_json`, which is far faster than inserting row by row.
+- **Tests.** Synthetic fixtures that copy the company-facts structure with invented values, labelled as such. No test touches the network.
+- **Cleanroom.** `cleanroom-v0.2` is installed now, so a broken dependency shows up on day 1 rather than day 5.
+
+**Why.** Each choice keeps the raw layer exact and the download polite and reproducible. A float would silently change values such as earnings per share. Checking the JSON before writing stops an HTML error page from being frozen as data.
+
+**Pros.** Exact values. Safe reruns. A frozen snapshot that cannot be overwritten by accident. Fast loads. Free, offline tests.
+
+**Cons.**
+- `DECIMAL(38,6)` rounds values with more than 6 decimal places, so code must use `val_text` wherever exactness matters.
+- Synthetic fixtures may drift from the real format.
+- Keying on accession assumes a filing's facts never change between snapshots.
+
+**Alternatives.**
+- `requests` (no built-in mock transport for tests).
+- Float values (lossy).
+- Row-by-row inserts (slow).
+- Keying on every field of the fact (catches more, but harder to explain).
+- Trimmed real data as the only fixture (added once the snapshot exists, see L28).
+
+**Limits.** L28.
+

@@ -2,7 +2,7 @@
 
 Does an AI analyst notice when two fintech numbers are not comparable? footnote tests LLM agents on peer comparisons built from SEC XBRL data, where every figure can be cited correctly and the comparison can still be wrong.
 
-**Status (2026-11-28): plan approved. No code, no runs, no results yet.** Day 1 is next (`PLAN.md` Part 5).
+**Status (2026-11-28): day 1 in progress.** Sources verified; data ingestion being built. No agent runs, no results yet.
 
 ## The question
 
@@ -14,12 +14,14 @@ We call this **right number, wrong comparison (RNWC)**: every figure matches the
 
 ## Why it matters
 
-Each claim below comes from the kickoff notes and is **unverified** until checked against its source on day 1 (`PLAN.md` Part 7, decision D31). None will stay in this README unless it checks out.
+Claims below were checked against their sources on 2026-11-28. The log, with quotes and statuses, is in `docs/sources.md`.
 
-- Cross-company analysis is a known weak spot for LLMs (Fin-RATE, arXiv 2602.07294, unverified).
-- Citing a figure is a solved product feature (Daloopa, Hebbia, AlphaSense, ChatGPT for Financial Services, unverified). Citing it does not make the comparison valid.
-- Number-level provenance is being audited within a single filing (NumTrace, arXiv 2610.34887, unverified), but not whether two correctly sourced numbers from different companies can be compared. footnote extends NumTrace's "right number, wrong account" to "right number, wrong comparison".
-- Some free tools compare one XBRL tag across a whole industry. That is exactly the naive comparison this project tests.
+- **Cross-entity analysis is a weak spot for LLMs.** Fin-RATE reports "accuracy dropping by 18.60% and 14.35% as tasks shift from single-document reasoning to longitudinal and cross-entity analysis". For finance-tuned open-source models, correct rates drop "from 23.91% in DR-QA to just 1.27% in EC-QA" (enterprise comparison). Fin-RATE scores those answers for correctness against reference answers. It does not score whether a comparison was valid to make. ([arXiv 2602.07294](https://arxiv.org/abs/2602.07294))
+- **Number provenance is audited within a filing, not across companies.** NumTrace checks whether each cited number has the right entity, concept, period, unit and scope. It finds that "RNWA errors make up 67.5-81.8% of each agent's failing claims", where RNWA means right number, wrong account. By its own statement it "covers 30 large U.S. issuers, 30 selected 13F managers, English filings and one frozen snapshot", and it does not test whether two correctly sourced numbers from different companies can be compared. footnote extends "right number, wrong account" to "right number, wrong comparison". ([arXiv 2610.34887](https://arxiv.org/abs/2610.34887))
+- **Free tools assume comparability.** EdgarTools, an MIT-licensed library for SEC data, says its rows are "standardized across filers, so 'Total Revenue' means the same thing for a bank and a chipmaker". That is the assumption this project tests. ([github.com/dgunning/edgartools](https://github.com/dgunning/edgartools))
+- **The tags themselves differ.** SEC staff found that "comparability among filings is unnecessarily impaired when filers extend the taxonomy inappropriately" with custom XBRL tags. ([SEC staff assessment, 2016](https://www.sec.gov/structureddata/reportspubs/osd_assessment_custom-axis-tags.html))
+- **Errors reach people.** In a Macabacus survey of its users released 10 September 2026, 62% believed an AI-generated error had reached a client or internal decision-maker in the past 12 months. The sample is self-selected, and the primary report was not read.
+- **Comparability has measurable value.** De Franco, Kothari and Verdi (2011) build a comparability measure that is positively related to analyst following and forecast accuracy. ("The Benefits of Financial Statement Comparability", *Journal of Accounting Research* 49(4): 895 to 931)
 
 ## Result
 
@@ -94,6 +96,7 @@ Each row is one decision. The full reasoning, with pros, cons, alternatives and 
 | D41 | Fragility | Smallest number of wrong labels that would overturn each conclusion | Random-noise simulation, nothing | One number for how much label quality matters | A worst-case floor, not an estimate |
 | D42 | Label tiers | A factual, B clear, C borderline, set by rule before sealing; A and B as a second view | Confidence by feel, no tiers | Shows if a result rests on borderline labels | Cut-offs are conventions |
 | D43 | Expert review | Last option, only on set triggers and only for the questions concerned | Expert labels everything | No dependence on access to an expert | May never happen |
+| D44 | Ingestion | Polite `httpx` client, frozen snapshot that cannot be overwritten, exact decimal text, accession-keyed loads | Floats, row-by-row inserts | Exact raw layer, safe reruns | Synthetic test fixtures |
 
 ## Threat to validity: circularity
 
@@ -138,20 +141,23 @@ Each risk has an ID used in `docs/decisions.md`. "Remaining" is what stays true 
 | L19 | Refusals and API errors mid-run | Lost answers | Counted as wrong; no fallback model; no reruns | A few answers may be lost |
 | L20 | Model behaviour can change under the same ID over time | Hard to reproduce later | Dates and request IDs recorded; cassettes kept | Live reruns may differ |
 | L21 | No independent accounting expert reviews the table or key by default | Errors of interpretation can go unnoticed | Citations on every field; quotes kept; fragility counts and tiers show how much errors could matter (D41, D42); expert review as the last option on set triggers (D43) | Expert review may never happen |
-| L22 | The motivation's citations are not verified yet | The framing could be wrong | Verified on day 1 before building (D31) | Open until day 1 |
+| L22 | Some cited sources were confirmed only through secondary coverage (Macabacus, DISE, SEC staff), and one claim was contradicted (Vals AI) | A figure could be quoted slightly wrong | Verification log with statuses (`docs/sources.md`); contradicted claims dropped; primary documents read before quoting their numbers | Secondary-only items flagged |
 | L23 | The held-out test rests on 4 questions, and the held-out category's name is still in the list both agents see | H3 is a hint, not evidence; the name is a mild nudge | Reported as counts only; the nudge is the same for both agents; only categories invisible in the data are eligible | Weak signal |
 | L24 | The second labeler is an open-weight LLM, not an accounting expert; it can misread filings, may share web training data with other LLMs, and the owner still settles disagreements | Label errors can survive; agreement is weaker evidence than agreement with a human expert | Blind input of whole filing notes; pinned weights and greedy decoding so anyone can rerun it; a script re-derives every label; each disagreement settled with a quote and its cause recorded; a rule-ambiguity gate (D38) | Not expert review. A human labeler is added if one becomes available |
 | L25 | Rescoring at 5% and 20% changes which questions count as controls | Hard to compare reruns directly | Each rerun reports its own counts; reruns are descriptive only | Sensitivity, not proof |
 | L26 | Sealed test files exist only on the owner's machine until the run | Loss before the run; no outside review of the test set in advance | Backups outside the repo; committed hashes prove a restored file is unchanged (D39) | Reviewers see the test set only afterwards |
 | L27 | Fragility counts assume the worst case, and tier cut-offs are conventions | A count can understate robustness; the tier A and B view may be small | Both pre-set before sealing; reported next to, not instead of, the headline | Descriptive aids only |
+| L28 | Test fixtures are synthetic copies of the company-facts format | Tests could pass while real files differ | Fixture structure copied from the SEC format; a trimmed real fixture added after the snapshot; the real load is checked by data checks on day 2 | Small until then |
 
-## Related work (all unverified until day 1)
+## Related work
 
-- NumTrace (arXiv 2610.34887): number-level provenance within a single filing. The closest prior work.
-- Fin-RATE (arXiv 2602.07294): scores cross-company answers on correctness, not on whether the comparison was valid to make.
-- FinVerBench (arXiv 2605.29586), summarizing FAITH: lookups against multi-variable calculations.
-- De Franco, Kothari and Verdi (2011), "The Benefits of Financial Statement Comparability," Journal of Accounting Research. The accounting theory behind comparability.
-- Future work only: FASB ASU 2024-03 (DISE), which targets comparability at the source.
+Verified on 2026-11-28; details and quotes in `docs/sources.md`.
+
+- **NumTrace** (Zhu, White, Liu and Liu, arXiv 2610.34887, October 2026): number provenance within a single filing. The closest prior work.
+- **Fin-RATE** (Jiang et al., arXiv 2602.07294, KDD 2026): cross-entity questions on SEC filings, scored for correctness by LLM judges against reference answers. It limits cross-entity questions to the same GICS sector and fiscal year, but does not score whether a comparison was valid.
+- **FinVerBench** (Panda, arXiv 2605.29586, May 2026): summarizes FAITH as showing that "top models collapse from 95.6% accuracy on simple lookups to near 0% on multivariate calculations". FAITH itself was not read.
+- **De Franco, Kothari and Verdi (2011)**, "The Benefits of Financial Statement Comparability", *Journal of Accounting Research* 49(4): 895 to 931. The accounting basis for why comparability matters.
+- **Future work only:** FASB ASU 2024-03 (DISE) requires public companies to disaggregate certain income statement expenses for annual periods beginning after 15 December 2026, and interim periods beginning after 15 December 2027 (dates from secondary sources; the FASB text was not read). It targets comparability at the source and could be retested once those disclosures appear.
 
 ## Repo map
 

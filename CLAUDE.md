@@ -7,8 +7,8 @@ Read this first in every session. It says what the project is, how it is laid ou
 footnote tests whether an AI analyst agent notices when two fintech numbers are not comparable. Two agents (a baseline with raw SEC data, and one that must consult a cited comparability table) answer peer-comparison questions about SoFi, Affirm, Upstart, Block and PayPal. Three free rule-based references (a table rule, always flag, never flag) are scored alongside them. A deterministic scorer counts "right number, wrong comparison" (RNWC) errors: every figure matches the filing, but the comparison is invalid and the agent does not flag it.
 
 - `PLAN.md`: what gets built and when.
-- `docs/decisions.md`: why each choice was made (D1 to D43 so far; D33 to D38 deal with circularity, D41 to D43 with label trust).
-- `README.md`: the summary, the design table, the circularity safeguards, and the risk register (L1 to L27).
+- `docs/decisions.md`: why each choice was made (D1 to D44 so far; D33 to D38 deal with circularity, D41 to D43 with label trust).
+- `README.md`: the summary, the design table, the circularity safeguards, and the risk register (L1 to L28).
 - `PROMPT.md`: the kickoff prompt and how it was changed.
 
 Plain-English summary: two stopwatches can both be right while one runner ran a 5K and the other a 10K. footnote checks whether the AI notices the race was different.
@@ -82,7 +82,17 @@ Sealing, bootstrap and provenance come from the shared Cleanroom package, instal
 
 ## Commands
 
-None exist yet. They are added as each day's work lands, and this section is updated in the same commit.
+```
+uv sync
+uv run pytest -q
+uv run ruff check . && uv run ruff format --check .
+uv run footnote ciks        # look up CIKs from SEC's ticker file (needs SEC_USER_AGENT in .env)
+uv run footnote download    # download the frozen snapshot and record checksums (refuses to overwrite)
+uv run footnote verify      # check the snapshot against data/checksums.sha256
+uv run footnote load        # verify, then load into raw_facts (skips known accessions)
+```
+
+Add each new command here in the same commit that adds it.
 
 ## Rules you must not break
 

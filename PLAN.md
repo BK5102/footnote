@@ -2,7 +2,7 @@
 
 **In one sentence:** footnote asks an AI analyst agent to compare five fintech companies using SEC data, and counts how often every number is cited correctly but the comparison itself is invalid and the agent does not say so.
 
-**Status (2026-11-28):** plan approved by the owner (Checkpoint 0). Nothing is built yet. All choices are recorded as decisions D1 to D43 in `docs/decisions.md`, each with pros, cons, alternatives and limits. D33 to D38 deal with circularity (L1). Risks are in the register in `README.md` (L1 to L27).
+**Status (2026-11-28):** plan approved by the owner (Checkpoint 0). Nothing is built yet. All choices are recorded as decisions D1 to D44 in `docs/decisions.md`, each with pros, cons, alternatives and limits. D33 to D38 deal with circularity (L1). Risks are in the register in `README.md` (L1 to L28).
 
 **Owner actions outstanding:** none before day 1. Expert review (for example a professor) is the last option, used only on the triggers in D43.
 
@@ -14,7 +14,7 @@
 | See how the pieces fit | Part 3 |
 | Know what gets built | Part 4 |
 | Know what happens each day | Part 5 |
-| See what is not verified yet | Part 6 |
+| See what was verified, and what is left | Part 6 and `docs/sources.md` |
 | Know why each choice was made | `docs/decisions.md` |
 | See every risk and limit | `README.md`, risk register |
 
@@ -155,26 +155,6 @@ Python 3.12, uv, ruff, pytest, GitHub Actions on 3.12 with fixtures and cassette
 | 6 | One sealed test run; `docs/findings.md`; a comps table and one example memo from each agent on the same question | **Checkpoint 3: owner approves starting the sealed run** (it spends money and cannot be redone). |
 | 7 | README result section, related work from verified sources only, DISE as future work, `START_HERE.md` | Owner review |
 
-## Part 6. Not yet verified
+## Part 6. Source verification
 
-Every item is unverified until checked against its source on day 1. None goes in the README as fact until it is.
-
-| Claim | Source to check | Status |
-|---|---|---|
-| Fin-RATE: accuracy drops of 14.35% to 18.60% on cross-company and cross-period analysis; finance-tuned models fall to 1.27% on enterprise comparison | arXiv 2602.07294 | unverified |
-| FAITH via FinVerBench: 95.6% on simple lookups to near 0% on multivariate calculations; LLMs cannot reliably detect their own reasoning errors | arXiv 2605.29586 and the FAITH paper it cites | unverified |
-| NumTrace: entity, concept, period, unit and scope audit; RNWA errors are 67.5% to 81.8% of failing claims; scope of 30 large U.S. issuers, 30 13F managers, English filings, one frozen snapshot | arXiv 2610.34887 | unverified |
-| Vals AI Finance Agent benchmark: top agent scores 69.47% (from the kickoff notes) | Vals AI leaderboard, with the date checked | unverified |
-| Daloopa, Hebbia, AlphaSense, ChatGPT for Financial Services link figures to sources | each product's documentation | unverified |
-| EdgarTools and sec-edgar-mcp give free SEC data access; some MCP servers compare a metric across an industry using XBRL frames | each project's repository | unverified |
-| XBRL tag usage is inconsistent and custom extension tags are not interoperable | a citable SEC or academic source | unverified |
-| Macabacus survey (Sept 10, 2026): more than six in ten finance professionals believe an AI error reached a client or decision-maker in the past year | Macabacus publication | unverified |
-| Block: bitcoin revenue is the total sale amount; one quarter had about 1.9 billion dollars of bitcoin revenue and about 72 million dollars of gross profit | Block 10-Q or 10-K, quarter and accession named | unverified |
-| De Franco, Kothari and Verdi (2011), Journal of Accounting Research | the journal record | unverified |
-| FASB ASU 2024-03 (DISE) effective for annual periods beginning after December 15, 2026 | FASB | unverified |
-| Affirm's fiscal year ends June 30, and its quarters end on calendar quarter-ends | Affirm 10-K | unverified |
-| CIKs for the five companies; Block trades as XYZ | SEC `company_tickers.json` | unverified |
-| Company-facts excludes dimensional (segment) facts; Q4 discrete values are often absent; frames mark one fact per calendar period | SEC API documentation and the downloaded data | unverified |
-| DuckDB settings that disable external file access and lock configuration | DuckDB documentation, checked on day 4 | unverified |
-| The chosen open-weight labeler's license, context window and laptop fit | its model card, checked on day 3 | unverified |
-| The canary-string convention for published benchmark files | the benchmark that introduced it, checked before publishing | unverified |
+Done on 2026-11-28 (day 1). The full log, with statuses and quotes, is in `docs/sources.md`. The premise holds. One claim was contradicted (the Vals AI score, now dropped). Two were reworded to match their sources (Fin-RATE's wording, and the attribution of the self-error-detection finding). Items still to check: the five CIKs and whether company-facts excludes segment facts, lacks discrete Q4 values and assigns one fact per frame (from the downloaded data, days 1 and 2), the Block bitcoin figures and Affirm's fiscal year (from the filings, days 2 and 3), the product citation claims (or drop them), the DuckDB sandbox settings (day 4), the open-weight labeler's model card (day 3), and the canary-string convention (before publishing).
