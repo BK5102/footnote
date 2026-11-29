@@ -1,0 +1,30 @@
+# Python and tooling
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Secrets (keys and the SEC User-Agent email live here)
+.env
+.claude/settings.local.json
+
+# Data: raw SEC snapshots and DuckDB files are rebuilt locally; checksums are committed
+data/*
+!data/checksums.sha256
+!data/README.md
+*.duckdb
+*.duckdb.wal
+
+# Sealed evaluation files: never in git before the sealed run, only their hashes (D39)
+eval/sealed/
+comparability/sealed/
+
+# Private notes, never committed (D40)
+local/
+
+# Run outputs
+artifacts/

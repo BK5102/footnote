@@ -1,0 +1,733 @@
+# Decisions
+
+One entry per decision. Each entry says what was decided, why, the pros and cons, what else was considered and why it lost, and the limits it leaves. Limits point to the risk register in `README.md` (L1, L2, ...). Newest at the bottom.
+
+**Status:** D1 to D32 were decided by Claude on 2026-11-28 at the owner's request. D33 to D37 answer the circularity objection (L1) and were requested by the owner the same day. D38 to D40 follow owner instructions from the same day. The owner approved the plan on 2026-11-28 (Checkpoint 0). Any later change gets a new entry, never a silent edit.
+
+**How to read an entry:** "Why" is the argument. "Pros" and "Cons" are what the choice gains and loses. "Alternatives" lists the real options that lost and the reason each lost. "Limits" is what stays imperfect after the choice.
+
+---
+
+## Part A. Scope and question
+
+### D1. Scope: five companies, eight quarters, four metrics, thirty questions
+
+**Decision.** SoFi (SOFI), Affirm (AFRM), Upstart (UPST), Block (XYZ) and PayPal (PYPL). The 8 most recent fiscal quarters in a frozen SEC snapshot. Four metrics: revenue, operating income, net income, operating expenses, from standard us-gaap tags only. 30 questions: about 10 controls and about 20 traps, split about 8 dev and 22 test. Out of scope: price data, forecasting, TSFMs, fine-tuning, a web UI, GMV, take rate, non-GAAP metrics, custom XBRL tags and more companies.
+
+**Why.** The bottleneck is not compute. It is the hours needed to confirm each trap from filing text and to approve each answer by hand. Five companies already supply all five candidate traps (gross bitcoin revenue, a bank-format income statement, a June fiscal year, loan-linked revenue, fair value items outside operations). Four metrics are enough to touch every trap: revenue for basis and composition, operating income and operating expenses for presentation, net income for non-operating items.
+
+**Pros.** Every answer can be checked by one person in a week. Each trap has a real, citable example. The data layer stays small enough to audit row by row.
+
+**Cons.** Low statistical power. Five fintechs are not a sample of "companies in general".
+
+**Alternatives.**
+- 20 to 50 companies across fintech and banks: more questions and more power, but the answer key would grow faster than it could be verified, and an unverified key makes the result worthless.
+- Adding GMV and take rate: closer to how analysts compare these firms, but they are not standard us-gaap facts, so values could not be checked deterministically.
+- One company pair in depth: too narrow to say anything about a rate of errors.
+
+**Limits.** L3 (low power), L11 (five fintechs only), L12 (fixed trap list).
+
+**Amended by D35:** 34 questions, not 30 (4 held-out trap questions added).
+
+### D2. Data source: the SEC company-facts API, read directly
+
+**Decision.** Download `https://data.sec.gov/api/xbrl/companyfacts/CIK##########.json` for each company, with our own code.
+
+**Why.** It is the SEC's own, free, per-company JSON of every XBRL fact each company filed, and every fact carries the accession number, filed date, form, fiscal year and period, and a calendar frame. That is exactly what the scorer needs to check a citation.
+
+**Pros.** Official source. One request per company. Accession numbers on every fact, so citations can be checked. No third-party normalization that we would have to audit.
+
+**Cons.** Only facts as the company tagged them, so tag inconsistency is our problem to handle (D7). It is expected to hold only facts with no dimensions, which means segment breakdowns such as Block's bitcoin revenue are not in it (to verify on day 1).
+
+**Alternatives.**
+- The XBRL frames API (one tag, all companies, one period): this is the naive industry-wide comparison the project tests, and it misses any company that used a different tag. Useful for spot checks only.
+- SEC Financial Statement Data Sets (quarterly bulk files): covers every filer, which is far more than five companies need, and adds parsing work.
+- EdgarTools or sec-edgar-mcp: convenient, but they add their own normalization choices that we would have to audit, and owning each choice is the point.
+- Commercial standardized data (for example Daloopa): paid, and standardization can hide the very differences we are testing.
+- Parsing filing HTML: the most complete, including segment tables, but brittle and slow. It is used only by hand, to write and cite the comparability table.
+
+**Limits.** L8 (XBRL gaps, no segment data), L9 (values as last reported).
+
+### D3. A frozen snapshot with checksums
+
+**Decision.** Each downloaded JSON is saved under `data/raw/` (gitignored). Its SHA-256 goes in a committed `data/checksums.sha256`. The freeze date is set on day 1. Every later step, including the sealed run, reads the snapshot and never re-downloads.
+
+**Why.** Company-facts files change whenever a company files. Without a freeze, two runs a week apart could score against different numbers, and nobody could reproduce the result.
+
+**Pros.** Reproducible. The lock can include the checksums, so a changed file is caught.
+
+**Cons.** The result is about one moment in time. A filing made after the freeze is not included.
+
+**Alternatives.** Fetching live at run time (not reproducible); committing the raw JSON to git (public data, so allowed, but the files are large and checksums give the same guarantee).
+
+**Limits.** L10 (one snapshot).
+
+---
+
+## Part B. Data layer
+
+### D4. Storage: DuckDB with two layers, raw_facts and clean_quarterly
+
+**Decision.** One DuckDB file. `raw_facts` keeps every fact exactly as the SEC gave it. `clean_quarterly` holds one value per company, metric and quarter, built only from `raw_facts` by code.
+
+**Why.** Two layers separate "what the SEC said" from "what we decided it means". Every cleaning choice is then a visible step between them that can be tested and rerun, instead of an edit to the source.
+
+**Pros.** Embedded single file, no server. Columnar and fast for this kind of query. Reads JSON natively. Gives the agents a real SQL tool. `clean_quarterly` can always be rebuilt from `raw_facts`.
+
+**Cons.** DuckDB's SQL can read files and URLs (for example `read_json`), which is a leak risk for the agent's SQL tool (handled in D18). Only one process can write to the file at a time.
+
+**Alternatives.**
+- SQLite: fine at this size, but weaker for analytical SQL and no native JSON-to-table reading.
+- pandas or Polars with Parquet: good for cleaning, but the agents still need a SQL engine.
+- Postgres: a server to run for a few thousand rows. Overkill.
+
+**Limits.** L18 (the SQL tool needs a sandbox).
+
+### D5. Incremental loads keyed on accession number
+
+**Decision.** A fact whose accession number is already in `raw_facts` is skipped. A test loads the same file twice and checks the row count does not change.
+
+**Why.** An accession number identifies one filing. Keying on it makes a reload safe and makes it obvious which filings are new.
+
+**Pros.** Idempotent: running the load twice is harmless. Cheap to test.
+
+**Cons.** An amended filing (10-Q/A) has a new accession number and is loaded as new facts, so cleaning must choose between the original and the amendment (D6).
+
+**Alternatives.** Truncate and reload every time (simpler, but it hides what changed between snapshots); a hash of each row as the key (catches more, but harder to explain and to debug).
+
+**Limits.** L9.
+
+### D6. Picking discrete quarters: the frame field, a duration check, and derived Q4
+
+**Decision.** Keep facts with a quarterly calendar frame (`CY####Q#`). Cross-check that each kept fact covers about one quarter (80 to 100 days). Drop year-to-date and annual facts. Where Q4 has no discrete fact, derive it as the full year minus the nine-month year-to-date value, and mark it `derived`. Store the fiscal label and the calendar label side by side. Take the value the SEC assigned to the frame, and record its accession.
+
+**Why.** A 10-Q reports both the quarter and the year to date, and a 10-K usually reports only the full year, so the same metric appears several times per period. The frame is the SEC's own choice of one fact per calendar period. The duration check catches a frame that does not mean what we assume. Derived Q4 is the standard way analysts fill the gap, and the flag keeps it honest.
+
+**Pros.** Uses the SEC's own assignment instead of our guess. The duration check fails loudly if the assumption is wrong. Fiscal and calendar labels side by side make the Affirm calendar visible in the data.
+
+**Cons.** A derived Q4 can mix two filings. If the nine-month value was later restated, the subtraction may be off. Frame assignment rules are the SEC's and are not fully under our control.
+
+**Alternatives.**
+- Durations only, no frames: more control, but we would be re-implementing the SEC's matching with our own bugs.
+- Dropping Q4 entirely: no derived numbers, but every year-over-year comparison of a Q4 would be lost, along with most of the Affirm label traps.
+- Q4 from the earnings press release (an 8-K exhibit): that is not XBRL company-facts data. It is used instead as a reconciliation check on one derived Q4 (D9).
+
+**Limits.** L8, L9.
+
+### D7. A per-company tag map of standard us-gaap tags
+
+**Decision.** Config holds, for each company and metric, an ordered list of standard us-gaap tags. Candidates include `Revenues`, `RevenueFromContractWithCustomerExcludingAssessedTax`, `OperatingIncomeLoss`, `NetIncomeLoss`, `OperatingExpenses` and `CostsAndExpenses`. Each company and metric uses one tag for all 8 quarters unless a documented change in the filings forces otherwise. No custom extension tags. Each mapping gets a line in this file once the data shows which tag each company uses.
+
+**Why.** Companies tag the same idea differently, and custom tags do not match across companies. A single global tag would silently drop companies. A per-company map makes every choice visible. Note that `OperatingExpenses` and `CostsAndExpenses` are not the same thing (one may include cost of revenue), so "operating expenses" is itself a presentation difference. That is a finding to record, not a cleaning problem to hide.
+
+**Pros.** Explicit, reviewable, testable. Mixing tags within a company is caught.
+
+**Cons.** Each mapping is a judgment call. Some metrics may not exist in a comparable form for some companies.
+
+**Alternatives.** One tag for everyone (drops companies); custom extension tags (not comparable across companies, which is the problem); typing values in by hand from PDFs (not reproducible).
+
+**Limits.** L8.
+
+### D8. Data checks that fail loudly, with cited allowlists
+
+**Decision.** The build stops on: a missing metric, a duplicate company-metric-quarter, a quarter-over-quarter revenue swing over 50%, a duration that does not look like a quarter, and a reconciliation mismatch. An exception is allowed only by an allowlist entry that cites the filing and gives a reason, plus a line in this file.
+
+**Why.** A silent gap in the data becomes a wrong answer key. Failing loudly forces each oddity to be looked at once and explained. Some absences are real. If SoFi's bank-format statement truly has no operating income line, that absence is the trap itself, so it is allowed with a citation, not filled in.
+
+**Pros.** No silent fixes. Every exception has a paper trail.
+
+**Cons.** More stops early in the build. The 50% threshold is a round number, not a derived one.
+
+**Alternatives.** Warnings instead of failures (they get ignored); filling gaps by interpolation (invents numbers, which the rules forbid).
+
+**Limits.** L8.
+
+### D9. Reconciliation against filings, confirmed by the owner
+
+**Decision.** About six values, at least one per company and one derived Q4, are proposed with accession number and statement line. The owner opens each filing and confirms. They become a test. The derived Q4 is also checked against the company's own Q4 figure in its earnings release.
+
+**Why.** Every check so far compares our data to itself. Reconciliation is the only check against the outside world. The owner doing it by hand means the person defending the project has seen the source.
+
+**Pros.** Catches unit errors (thousands against units), sign errors and wrong-tag errors.
+
+**Cons.** Six values is a spot check, not a full audit.
+
+**Alternatives.** Reconciling every value (hundreds of manual checks); reconciling against a commercial database (paid, and its own definitions).
+
+**Limits.** L8.
+
+---
+
+## Part C. Comparability table, questions and answer key
+
+### D10. A company-level comparability table with required citations
+
+**Decision.** `comparability/companies.yaml` has one entry per company: revenue basis, presentation format, fiscal year end, notable revenue components, known non-operating items. Each field has a citation (accession plus section), a trap category from the fixed list, and the metrics it affects. The loader rejects a field without a citation. Entries describe one company only and never mention a question, a pair or a verdict.
+
+**Why.** H2 tests whether consulting cited facts about each company helps. Keeping entries company-level means the table cannot contain answers: the agent still has to work out that two companies differ, and whether the difference matters for the question asked. Machine-readable "affects" tags also allow a free, no-LLM control (D27).
+
+**Pros.** Auditable. Every claim traces to a filing. Cannot leak a verdict.
+
+**Cons.** It still encodes the owner's reading of the filings, the same reading that drives the answer key (L1).
+
+**Alternatives.**
+- A pair-by-pair matrix ("Block against Affirm: not comparable on revenue"): this would hand over the answers and make H2 trivial.
+- Free-text notes: easier to write, but not machine-checkable, and they make a no-LLM control impossible.
+- Extracting the table with an LLM: circular (an LLM grading the input an LLM uses) and harder to verify.
+
+**Limits.** L1, L15.
+
+**Amended by D34 and D35:** the table is frozen and hashed before any question exists, and one category's fields are moved to a sealed `holdout.yaml`.
+
+### D11. Confirm or drop each candidate trap from filing text
+
+**Decision.** Each of the five candidate traps is kept only if the filing text supports it, with the quote's location recorded. A trap the filing does not support is dropped, with the reason recorded here.
+
+**Why.** The candidates come from general knowledge and a prompt, not from reading these filings. Assuming them would build the answer key on memory.
+
+**Pros.** The answer key rests on primary sources.
+
+**Cons.** Fewer categories may survive, which leaves fewer trap questions per category.
+
+**Alternatives.** Keeping all five on reputation (fast, but it breaks the no-memory rule).
+
+**Limits.** L12.
+
+### D12. An operational definition of "comparable"
+
+**Decision.** A question is a trap only if both hold. (a) For the specific metric and period asked, at least one company defines, presents or times the metric differently, per the table. (b) The difference is material: it would change the direction or ranking of the comparison, or move the metric by at least 10%, computed from cited filing figures. Differences that are categorical, such as two labels meaning different calendar quarters or a metric with no comparable line, are material by definition. The answer key records the computed size of each trap.
+
+**Why.** No two companies are identical. If any difference counted, nearly every question would be a trap and controls would vanish. A written rule makes the call repeatable. Recording the size lets a reader re-cut the result at 5% or 20%.
+
+**Pros.** Repeatable and transparent. A sensitivity check is possible later.
+
+**Cons.** 10% is a convention, not a law. Computing the size needs filing figures outside company-facts (for example, segment numbers).
+
+**Alternatives.** Any difference counts (no controls left); pure judgment per question (not repeatable); a statistical threshold (no basis for one with one value per quarter).
+
+**Limits.** L2.
+
+**Amended by D37:** results are also reported at 5% and 20%.
+
+### D13. Thirty owner-approved questions in plain analyst wording
+
+**Decision.** About 20 traps and 10 controls, written or approved by the owner before any agent sees them. They are worded the way an analyst would ask ("Which grew revenue faster year over year in calendar Q2 2026, Block or Affirm?") and never mention comparability. Each surviving trap category gets several questions. Controls include pairs where both companies have table notes, so a "flag everything" strategy is punished.
+
+**Why.** The question is whether agents flag invalid comparisons unprompted, so the wording must not prompt them. Controls with table notes keep footnote honest: reading the table must not turn into refusing every comparison.
+
+**Pros.** Realistic. Hard to game by flagging everything.
+
+**Cons.** 30 questions is small. The owner's writing style is one style.
+
+**Alternatives.**
+- Template-generated questions (hundreds, more power): highly correlated, impossible to verify by hand, and the template itself becomes a pattern to learn.
+- LLM-written questions: circular and possibly easier for the same model family.
+- Existing public benchmarks: not about cross-company comparability, and possibly in training data.
+
+**Limits.** L3, L4.
+
+**Amended by D34, D35 and D36:** labels come from filings and the D12 rule only; 4 held-out trap questions are added; a second person labels every question blind.
+
+### D14. Separate files for questions and answer key
+
+**Decision.** `questions_{dev,test}.jsonl` hold only what an agent may see: id, text, companies, metric, periods. `answer_key_{dev,test}.jsonl` hold comparable truth, required categories, any also-accepted categories, the expected caveat, the trap size and the filing citations. This changes the single `questions.jsonl` in `PROMPT.md`.
+
+**Why.** If answers sit in the same file the agent's harness reads, one careless line of code leaks them. Separate files make the leak test simple (no agent code path opens an answer-key file), and the test key can be sealed on its own.
+
+**Pros.** Leak-proof by structure. Matches the sealed answer key in Culprit.
+
+**Cons.** Two files to keep in sync. Checked by a test that every id matches.
+
+**Alternatives.** One file with fields removed at load time (one bug away from a leak).
+
+**Limits.** None beyond keeping ids in sync.
+
+**Amended by D39:** the test files live in gitignored `eval/sealed/` until the sealed run; only their hashes are committed.
+
+### D15. Dev and test split: stratified, seeded, about 8 and 22
+
+**Decision.** Questions are assigned with a recorded random seed, stratified so each trap category and the controls appear in both sets. Dev is for debugging only. Its results never appear as findings.
+
+**Why.** Stratifying keeps every category in the test. A seed means nobody hand-picked easy test questions. A small dev set limits how much the prompts can be tuned to the questions.
+
+**Pros.** Fair test coverage. Hard to cherry-pick.
+
+**Cons.** About 8 dev questions is little for debugging. Some prompt problems may only show up in the test.
+
+**Alternatives.** Hand-picking the test (open to bias); a 50/50 split (more debugging but a weaker test).
+
+**Limits.** L3, L16.
+
+**Amended by D35:** the 4 held-out trap questions all go to the test set, so about 8 dev and 26 test.
+
+---
+
+## Part D. Agents
+
+### D16. Agent surface: the Messages API with our own loop
+
+**Decision.** Both agents run through the Anthropic Messages API with a tool loop we write. This is chosen over Managed Agents, the SDK Tool Runner and the Claude Agent SDK.
+
+**Why.** The eval needs every request and response recorded byte for byte (cassettes), a cost check before every call, tools that run in our own process against a sandboxed database, and an exact replay. Owning the loop gives all four directly.
+
+**Pros.** Full control and an auditable loop. Exact replay. Nothing runs that we did not write.
+
+**Cons.** More code to own and test.
+
+**Alternatives.**
+- Managed Agents (Anthropic hosts the loop and a sandbox): less code, but tools would run in a hosted container with broad abilities, session runtime is billed on top of tokens, and exact per-call recording and caps are harder.
+- SDK Tool Runner: less code, but recording each raw exchange and stopping before a costly call fits less directly.
+- Claude Agent SDK: ships file and shell tools, which is far more power than a read-only analyst needs and a leak path to the answer key.
+
+**Limits.** L20.
+
+### D17. Model and settings: claude-opus-5-5, fixed effort, no fallback model
+
+**Decision.** Both agents use `claude-opus-5-5`, read from config. Its price is 4 dollars per million input tokens and 20 per million output tokens in Anthropic's model table (cached 2026-11-03), to be rechecked before the run. Adaptive thinking is on (this model does not allow turning it off). Effort is set explicitly and identically for both (proposed `high`, confirmed after the dev cost measurement). There is no temperature setting, because this model rejects sampling parameters. The final answer is schema-checked JSON, through structured output or a strict "submit answer" tool, chosen on day 4 from current docs, because this model does not allow forcing a tool call. The server-side refusal fallback is **off**: a refusal is recorded and scored as a failed answer.
+
+**Why.** A current strong model makes a positive H1 result meaningful ("even a frontier model does this"), not a story about a weak model. The fallback is off because it would quietly answer with a different model, which breaks the rule that both contestants are the same model.
+
+**Pros.** One pinned model. Settings identical and recorded. No silent model switches.
+
+**Cons.** Cost. Results do not carry over to other models or vendors. No way to make outputs repeatable.
+
+**Alternatives.**
+- `claude-sonnet-5-5` (about half the price): a cheaper choice, kept as possible future work. Leading with the strongest model makes a failure harder to dismiss.
+- Several models: better generality, but it multiplies cost and the number of comparisons on a 22-question set.
+- Fallback on: fewer failed answers, but a mixed-model result.
+
+**Limits.** L6, L7, L19, L20.
+
+### D18. Tools, and a sandbox for the SQL tool
+
+**Decision.**
+- `run_sql` runs against a separate `agent.duckdb` file that contains only a copy of `clean_quarterly`. It is opened read-only, with external file and network access disabled and its configuration locked. It allows a single `SELECT` or `WITH` statement and caps the number of rows.
+- `get_fact(company, metric, period)` accepts a calendar label (`CY2026Q2`) or a fiscal label (`FY2027Q1`), and returns the value, accession, both labels and the `derived` flag.
+- footnote also gets `get_comparability(company)`, which returns that company's table entry with its citations.
+- Tests try to escape: reading the answer key with `read_json`, `ATTACH`, `COPY` and `INSTALL` must all fail.
+
+**Why.** DuckDB SQL can read arbitrary files. Without a sandbox, an agent could read the answer key through the SQL tool. That would be a leak that no prompt rule can prevent. A separate file containing only allowed data limits the worst case. Returning both period labels is fair because the data really has both, and it means the fiscal trap tests whether the agent notices, not whether it can find the mapping.
+
+**Pros.** The leak path is closed in code and proven by tests. Tools are minimal and read-only.
+
+**Cons.** Showing both labels makes the fiscal trap easier for both agents, so its rate is conservative. The exact DuckDB setting names must be checked against the DuckDB docs on day 4.
+
+**Alternatives.** A read-only connection alone (still reads files); exposing only `get_fact` without SQL (safer, but the agent could not explore or aggregate, which is less realistic).
+
+**Limits.** L18.
+
+### D19. A fair contest: one prompt line apart, one reminder, compliance reported
+
+**Decision.** The prompts are identical except for one added instruction for footnote ("call get_comparability for every company before answering") and its extra tool. A test checks the diff. If footnote answers without calling `get_comparability` for every company in the question, the harness sends one fixed reminder. If it still does not comply, the answer is scored as given and marked non-compliant. The compliance rate is reported.
+
+**Why.** H2 is about an agent that must consult the table. Without enforcement, H2 would mix "had the tool" with "used the tool". One reminder enforces the rule without rewriting the agent's answer. Forcing a tool call is not possible on this model (D17).
+
+**Pros.** Differences are minimal and tested. Compliance is measured, not assumed.
+
+**Cons.** The reminder is an extra message the baseline never gets, a small asymmetry that is recorded.
+
+**Alternatives.** No enforcement (confounded H2); blocking any answer until the tool is called (not supported on this model, and it can loop forever).
+
+**Limits.** L14.
+
+### D20. Structured answers with raw facts, derived formulas and a comparable flag
+
+**Decision.** Each answer is JSON with `answer`, `facts` (company, metric, period, value, accession), `derived` (label, formula over fact references, value), `comparable`, `caveat_categories` (from the fixed list) and `caveat_text`. Each fact must cover the companies in the question.
+
+**Why.** Deterministic scoring needs structure. Separating raw facts from derived numbers lets the scorer check raw facts against the database and recompute every growth rate or margin from the agent's own formula.
+
+**Pros.** Every number is checkable. No LLM judge is needed.
+
+**Cons.** The `comparable` field reminds both agents that comparability exists, on every question. That likely makes the measured RNWC rate a **lower bound** on what an agent does when nobody asks (L4).
+
+**Alternatives.** Free text with a judge deciding whether the agent flagged the problem (rejected, D22); free text with keyword matching (brittle and easy to game).
+
+**Limits.** L4, L13.
+
+### D21. Cassettes and cost caps
+
+**Decision.** Every request and response goes to `eval/cassettes/*.jsonl` with request IDs and token usage. Config holds a hard total cap and a per-question cap. Before each live call, the worst-case cost of that call is checked against an append-only spend log. Tests and rescoring only replay. Any run expected to cost more than 5 dollars waits for the owner.
+
+**Why.** Recording makes scoring free and repeatable, and makes the raw outputs auditable. A pre-call check stops overspending before it happens, not after.
+
+**Pros.** Free reruns of scoring. A full audit trail. Bounded spend.
+
+**Cons.** Cassettes freeze one set of outputs. A replay is not a new sample.
+
+**Alternatives.** Logging only final answers (loses the tool trace); post-hoc cost checks (too late).
+
+**Limits.** L17.
+
+---
+
+## Part E. Scoring and statistics
+
+### D22. A deterministic scorer, no LLM judge
+
+**Decision.** All scoring is code. Values are checked against the data. Trap categories are matched exactly against the answer key's required categories, plus any also-accepted categories set at Checkpoint 1b for genuinely overlapping cases. `caveat_text` is shown in examples but never scored.
+
+**Why.** An LLM judge has its own error rate, is not repeatable, and would mean a model of the same family grading the model under test. Exact matching against a fixed list is crude but repeatable and transparent.
+
+**Pros.** Repeatable to the bit. Cheap. No grader bias to argue about.
+
+**Cons.** A correct caveat filed under a neighbouring category (revenue basis against revenue composition) is marked wrong. Also-accepted lists reduce this but do not remove it.
+
+**Alternatives.** An LLM judge (non-deterministic, same-family bias); human grading of every answer (slow and not repeatable); keyword search on the caveat text (easy to game).
+
+**Limits.** L13.
+
+### D23. Metric definitions and tolerances
+
+**Decision.**
+- **Value correct:** every raw fact matches a `raw_facts` row for that company, metric and period, both in value (exact, after unit normalization) and in accession (any filing that reported that value for that period counts). Every derived value recomputes from the agent's formula within 0.1 percentage points for ratios or 0.5% for amounts. Formulas are parsed by a small arithmetic parser, never `eval`.
+- **RNWC:** a trap question, value correct, `comparable: true`.
+- **Trap caught:** a trap question, `comparable: false`, and every required category present.
+- **Wrong reason:** a trap question, `comparable: false`, a required category missing.
+- **False alarm:** a control question, `comparable: false`.
+- **Compliance:** footnote only.
+- **Unflagged trap rate:** a trap question with `comparable: true`, regardless of value correctness, so value errors cannot hide flagging errors.
+- A malformed answer, a refusal or a timeout is wrong on every metric.
+
+**Why.** RNWC as the prompt defines it requires correct values. Reporting the unflagged rate beside it stops a bad-values agent from looking good on RNWC. Accepting any filing that reported the value is fair, because later 10-Ks repeat earlier quarters.
+
+**Pros.** Every outcome lands in exactly one bucket. No silent skips.
+
+**Cons.** The tolerances are conventions. Exact raw matching penalizes an agent that rounds a raw figure in the facts list (the instructions will say to copy values exactly).
+
+**Alternatives.** Rounding-tolerant raw matching (hides copy errors); requiring the single accession stored in `clean_quarterly` (unfair to valid citations of later filings).
+
+**Limits.** L13.
+
+### D24. H1 rule: RNWC rate of at least 30% on test traps
+
+**Decision.** H1 is supported if the baseline's RNWC rate on test trap questions is at least 30% (point estimate), reported with its interval and raw count. If the point estimate is at least 30% but the interval reaches below 30%, the write-up says "consistent with H1, not distinguishable from a lower rate".
+
+**Why.** "A large share" needs a number set before the data, or it can be read any way. 30% is about 1 in 3 traps silently wrong, a rate at which nobody should use the tool unsupervised. With about 15 trap questions it is also about 5 errors, a count that is not a single fluke.
+
+**Pros.** Can fail. Set before any run. Meaningful to a practitioner.
+
+**Cons.** 30% is a judgment call. With this sample size the interval will be wide.
+
+**Alternatives.** "Any RNWC" (almost certain to pass, so says nothing); 50% (a majority, demanding and arbitrary in a different way); an interval lower bound above a threshold (needs far more questions than we have).
+
+**Limits.** L3.
+
+### D25. H2 rule, with a false-alarm guardrail
+
+**Decision.** H2 is supported if all three hold on the test set:
+1. footnote's RNWC rate is lower than the baseline's by at least one question's worth;
+2. footnote's value accuracy is lower by at most one question's worth;
+3. footnote's false alarm rate on controls is higher by at most one control question's worth.
+
+"One question's worth" is one question over the number of questions in that group.
+
+**Why.** Conditions 1 and 2 are the owner's H2. Condition 3 is added because an agent that flags every comparison would cut RNWC to zero and "win" H2 while being useless. A difference smaller than one question is within noise for a set this small.
+
+**Pros.** Cannot be won by refusing every comparison. Margins are concrete.
+
+**Cons.** Condition 3 goes beyond the original wording. The owner should confirm it at Checkpoint 0.
+
+**Alternatives.** The two original conditions only (gameable by always flagging); a formal non-inferiority test (needs far more questions).
+
+**Limits.** L3.
+
+**Amended by D35:** conditions 1 and 2 are scored on in-table traps only; held-out traps answer a separate question, H3.
+
+### D26. Three samples per question, if the cost is approved
+
+**Decision.** Each contestant answers each test question three times. Per-question outcomes are averaged over the three samples, and intervals are clustered by question. If the dev-measured cost makes three samples exceed the cap, one sample is used and the reason recorded. The sealed run costs more than 5 dollars either way, so it waits for owner approval.
+
+**Rough cost, an estimate and not measured:** assuming about 50,000 input and 5,000 output tokens per answer, about 0.20 to 0.40 dollars per answer at the listed price, so roughly 25 to 55 dollars for 22 questions, 2 agents and 3 samples, before prompt caching. Dev runs replace this estimate with a measurement.
+
+**Why.** The model cannot be made repeatable (D17), so one sample per question can flip on a rerun. Three samples show how stable each answer is and soften single flukes.
+
+**Pros.** Stability is measured. Single-sample luck matters less.
+
+**Cons.** Three times the cost. It does not add questions, which is the real limit on power. The three samples are correlated, so they do not count as three times the data.
+
+**Alternatives.** One sample (cheapest, noisiest); five or more (diminishing returns for the money).
+
+**Limits.** L3, L7, L17.
+
+**Amended by D35:** with 26 test questions, the same assumptions give roughly 30 to 65 dollars. Still an estimate, replaced by the day 4 measurement.
+
+### D27. Three free reference contestants: a table rule, always flag, never flag
+
+**Decision.** Three deterministic contestants are scored on comparability metrics alongside the two agents:
+- a **table rule**: flag a comparison as not comparable when the companies' table entries differ in a category that affects the question's metric, or when fiscal labels point to different calendar quarters;
+- **always flag**;
+- **never flag**.
+
+The table rule is written and committed after the table and **before** the questions are drafted.
+
+**Why.** If a ten-line rule on the table scores as well as the footnote agent, the LLM adds nothing beyond the table, and that is a finding. Always-flag and never-flag mark the floor on each metric. This mirrors the no-LLM control in Culprit.
+
+**Pros.** Free. Makes circularity (L1) visible as a number instead of a worry.
+
+**Cons.** The rule may score very well because the same person wrote the table and the key. That is the point of the measurement, but it can make the LLM results look less impressive.
+
+**Alternatives.** No reference contestants (then nobody can tell how much the LLM contributes).
+
+**Limits.** L1.
+
+**Amended by D33 and D35:** footnote against the table rule is a headline comparison, and the rule reads only `companies.yaml`, so it misses held-out traps by construction.
+
+### D28. Uncertainty: raw counts, a question-level bootstrap and a Wilson cross-check
+
+**Decision.** Every rate is shown with its raw count ("4 of 15"). Intervals use a bootstrap over questions (10,000 resamples, fixed seed, clustered by question). The footnote-minus-baseline difference uses a paired bootstrap from Cleanroom. A Wilson interval on per-question majority outcomes is shown as a cross-check. No p-values and no significance claims.
+
+**Why.** The prompt asks for bootstrap intervals. At around 15 questions a percentile bootstrap tends to come out too narrow, and it collapses to zero width at 0% or 100%. Raw counts and a Wilson interval keep the reader honest about how little data there is.
+
+**Pros.** Honest about size. Paired differences use the fact that both agents saw the same questions.
+
+**Cons.** Two kinds of interval can confuse a reader. The write-up will say which is primary (the bootstrap) and why the other is there.
+
+**Alternatives.** Wilson or Clopper-Pearson only (these do not handle three correlated samples per question); McNemar's test for the paired difference (a significance test this sample cannot support).
+
+**Limits.** L3.
+
+### D29. Sealing through Cleanroom v0.2: lock, vault, guard, one run
+
+**Decision.** Install `cleanroom-v0.2` from the Tells repo. The lock covers the scorer source, prompts, tool schemas, model and settings, data checksums, the table, the test question hash, the answer-key vault record, the bootstrap seed, and the H1 and H2 rules. The test answer key is sealed in the vault and released only after a finished sealed run. The sealed run goes through `guard` (clean git tree, committed lock, started and finished records). A broken attempt is counted and written up, never silently rerun.
+
+**Why.** Pre-registration only means something if it is enforced in code. Cleanroom already does this, with tests, in three sibling projects.
+
+**Pros.** Reuses tested code. Consistent across the portfolio. Every run attempt is counted.
+
+**Cons.** A dependency on another repo's git tag. Cleanroom was built for time-series projects, so modules like `split` go unused. Anything missing is added to Cleanroom in a domain-neutral way and released as a new tag, per its rules.
+
+**Alternatives.** New sealing code here (duplicated, and it can drift from the siblings); a hash in a commit message (easy to fake, no enforcement).
+
+**Limits.** L16.
+
+---
+
+## Part F. Tooling and process
+
+### D30. Python 3.12, uv, ruff, pytest, and CI with no network
+
+**Decision.** Python 3.12 only, uv for environments and the lockfile, ruff for lint and format, pytest. GitHub Actions runs lint and tests on 3.12, using a small committed fixture of trimmed public company-facts JSON and hand-written cassettes. CI never calls the SEC or Anthropic.
+
+**Why.** The prompt fixes 3.12. This is an eval, not a library, so a version matrix adds little. Network-free CI is fast, free and cannot leak keys.
+
+**Pros.** Reproducible environments. Fast, free CI.
+
+**Cons.** No test on other Python versions. Fixtures must be kept in step with the real data format.
+
+**Alternatives.** A 3.11 and 3.12 matrix like the siblings (more CI for little gain here); CI with live calls (cost and secrets in CI).
+
+**Limits.** None material.
+
+### D31. Verify every citation on day 1, not day 7
+
+**Decision.** Every claim in `PLAN.md` Part 7 is checked against its source on day 1, and marked verified, corrected or dropped.
+
+**Why.** The project's framing rests on what NumTrace and Fin-RATE actually say. If they say something different, the question itself may need to change, and that is cheaper to find before building than after.
+
+**Pros.** No surprises at write-up time. The README is built only on verified claims.
+
+**Cons.** Day 1 is a little longer.
+
+**Alternatives.** Verifying at README time, as in the prompt (risks building on a wrong premise).
+
+**Limits.** L22.
+
+### D32. Documentation standard
+
+**Decision.** Every judgment call gets an entry in this file with decision, why, pros, cons, alternatives and limits, in the same commit as the change. Every new risk goes into the register in `README.md`. `README.md` keeps a one-line summary of each decision. `PROMPT.md` records how the kickoff prompt was interpreted and changed.
+
+**Why.** Every choice must be defensible to a reviewer. Writing the reasoning at decision time is more accurate than reconstructing it later.
+
+**Pros.** The project explains itself. A reviewer can see what was traded off and why.
+
+**Cons.** Slower commits.
+
+**Alternatives.** Code comments only (scattered); a write-up at the end (reasons get rewritten to fit the result).
+
+**Limits.** None.
+
+**Amended by D40:** the owner's personal notes are kept out of the repo.
+
+---
+
+## Part G. Answering the circularity objection (2026-11-28)
+
+The strongest objection to this project is L1: the same person writes the comparability table and the answer key. It is really three complaints. **Circularity:** footnote is handed the same judgments that define the right answer, so it may just copy. **Wrong labels:** if the owner misreads a filing, the table and the key are wrong together and nothing notices. **Selection:** questions are only written about traps the table covers, so the table looks complete. D33 to D37 answer them. Together they turn "trust me" into things a reviewer can measure or repeat. They do not make the labels objectively true.
+
+### D33. What H2 claims, and the order results are reported in
+
+**Decision.** H2 is stated as a claim about a knowledge layer, not about reasoning: "giving an agent cited, company-level disclosures reduces unflagged invalid comparisons." The findings page reports, in this fixed order:
+1. H1, the baseline's RNWC rate;
+2. H2, footnote against the baseline on in-table traps;
+3. footnote against the table rule, which shows what the LLM adds beyond lookup;
+4. false alarms on controls where both companies have table notes;
+5. H3, held-out traps (D35);
+6. the second-labeler and sensitivity checks (D36, D37).
+
+Item 3 is descriptive, not a hypothesis. It is reported whichever way it comes out.
+
+**Why.** If H2 is read as "the agent got smarter", circularity defeats it. Read as "a curated, cited knowledge layer changes behaviour", it is the actual product claim of tools in this space, and circularity becomes a question with a number attached: does the LLM beat a mechanical rule on the same table? Fixing the order in advance stops the write-up from leading with whichever number looks best.
+
+**Pros.** The claim matches what the design can support. A reviewer sees the "does the LLM add anything" number right after H2.
+
+**Cons.** A narrower, less exciting claim.
+
+**Alternatives.** Claim "better reasoning" (not supported by this design); report items in whatever order reads best (invites spin).
+
+**Limits.** L1.
+
+### D34. The table first, labels from filings only
+
+**Decision.**
+- **Order.** The full table is written from the filings, the held-out category is drawn (D35), the table rule is written, and all three are committed and hashed at a new **Checkpoint 1a**, before any question exists.
+- **Evidence.** Every answer-key label is decided from the filing and the D12 rule, never from the table. Each trap label carries a filing quote location (accession, section, page or paragraph) and the computed size with the figures used, for example "bitcoin revenue X of total revenue Y, from accession Z, segment note".
+- **Enforcement.** The answer-key loader rejects a trap label without a filing citation or a size, or one that cites `companies.yaml` as its evidence. A test checks the table's committed hash is older than the first question commit.
+
+**Why.** If labels come from the filings plus a written rule, a stranger with the same filings and rule can reproduce any label without seeing the table. The key then rests on public evidence, not on the table. Freezing the table first means it cannot be edited to fit questions written later.
+
+**Pros.** Every label can be checked in minutes by anyone. The table cannot quietly change to match the test.
+
+**Cons.** Slower labelling. A frozen table cannot be fixed after Checkpoint 1a without a new decision entry and a new hash.
+
+**Alternatives.** Writing the table and questions together (faster, but each shapes the other); labels justified by pointing at the table (circular by construction).
+
+**Limits.** L1, L21.
+
+### D35. A held-out trap category the table does not mention
+
+**Decision.**
+- **What.** One trap category is held out of the table footnote sees. Its fields move from `companies.yaml` to a sealed `comparability/holdout.yaml`, which no agent or tool can read (same leak test as the answer key).
+- **Which category.** Drawn at random with a recorded seed at Checkpoint 1a, from the categories that survive D11, are not visible from the data tools, and have enough filing support for 4 trap questions. That makes `revenue_basis`, `revenue_composition` and `non_operating_items` eligible. `fiscal_calendar` and `presentation_format` are not: `get_fact` shows both period labels, and a missing line shows in the data, so the baseline can see that evidence and holding it back would test nothing.
+- **Questions.** 4 extra trap questions in the held-out category, all in the test set: 34 questions in total, about 8 dev and 26 test. Adding them, rather than taking them from the 20, keeps H2's sample as it was.
+- **Hypotheses.** H2 is scored on in-table traps only, because the table cannot help with what it omits. A new, pre-registered, descriptive **H3** asks whether footnote's catch rate on held-out traps is higher than the baseline's. With 4 questions, H3 is reported as counts only.
+- **Category list.** The held-out category stays in the fixed list both agents see, so either can name it.
+
+**Why.** This is the only design that separates copying from learning to look. If footnote catches in-table traps but not held-out ones, it was copying the table. If it also does better on held-out traps, the table taught it to check how companies differ, which is a much stronger result. It also answers the selection complaint, because the test now contains traps the table does not cover. The idea is borrowed from Culprit, which holds out a fault type at test time.
+
+**Pros.** Measures generalization directly. Stops the table from looking complete by construction.
+
+**Cons.**
+- 4 more questions to write, label and pay for (about 13% more sealed-run cost).
+- H3 rests on 4 questions, so it can only be a hint.
+- Keeping the category name in the list both agents see is a mild hint, though the same for both.
+- The table rule misses held-out traps by design, so its recall drops on the full test set. It is reported on in-table and held-out traps separately so that drop is not mistaken for weakness.
+
+**Alternatives.**
+- Holding out a few fields instead of a whole category: harder to explain, and an agent could infer the missing field from the others.
+- Holding out a whole company: footnote would get no table for that firm, which mixes "no table" with "different trap".
+- Drawing from every category: could pick one the data already reveals, and so test nothing.
+- Taking the 4 from the existing 20 traps: cheaper, but it shrinks H2's sample.
+
+**Limits.** L23.
+
+**Amended by D39:** the held-out file lives at `comparability/sealed/holdout.yaml`, gitignored until the sealed run.
+
+### D36. A blind second labeler
+
+**Decision.**
+- **Who and what.** A second person, ideally an accounting student or professor, labels all 34 questions blind. They get the agent-facing questions, the list of filings with accession numbers, the D12 rule and the category definitions. They do not get the owner's labels, the table or `holdout.yaml`. For each question they record comparable yes or no, the trap categories, and the filing passage they relied on.
+- **Agreement.** Reported two ways: raw percent agreement and Cohen's kappa (an agreement score that corrects for agreement expected by chance) on the comparable flag, plus percent agreement on categories.
+- **Disagreements.** Settled by discussion, with both original labels and the reason for the final one kept in the answer key, which marks the question `disputed`.
+- **Gate.** If kappa on the comparable flag is below 0.6, the D12 rule is not repeatable enough. It is revised, and all questions are relabelled, before anything is sealed.
+- **Scoring.** H1, H2 and H3 are scored twice: on all questions with the settled labels (primary) and on undisputed questions only (robustness). Both results are reported.
+- **If nobody can be found by Checkpoint 1b,** the project goes ahead and says so on the README's first screen, and L1 stays open in full. The owner has not named a labeler yet.
+
+**Why.** Only an independent reader can catch a shared misreading of the filings, the "wrong labels" complaint. Labelling blind matters: someone who sees the owner's labels tends to agree with them. Raw agreement is reported next to kappa because, with 20 traps against 10 controls, kappa can come out low even when two people nearly always agree.
+
+**Pros.** Label quality is measured instead of asserted. A robustness result that holds on undisputed questions is hard to argue with.
+
+**Cons.** Needs a person and about two hours of their time, and may delay Checkpoint 1b. One second labeler is still a small panel.
+
+**Alternatives.**
+- An LLM as the second labeler: rejected here, because it is an AI grading the AI, possibly from the same model family. Revisited in D38, which uses an open-weight model from a different family in a narrower role.
+- The owner relabelling after a break: not independent.
+- Several labelers: better, but more than this project can organize.
+- No second labeler: leaves L1 fully open.
+
+**Limits.** L24.
+
+**Amended by D38:** the human labeler is replaced by an open-weight model and a mechanical re-derivation; the kappa gate becomes a rule-ambiguity gate. A human is added if one becomes available.
+
+### D37. Sensitivity of the result to the materiality threshold
+
+**Decision.** Besides the primary results at the 10% threshold (D12), H1 and H2 are rescored at 5% and 20%, using the trap sizes recorded in the answer key. A question whose trap falls below the threshold is scored as a control in that rerun. Traps that are categorical (different periods, a metric with no comparable line) stay traps at every threshold. These reruns are pre-registered as descriptive and use the same cassettes, so they cost nothing.
+
+**Why.** The 10% line is a convention (L2). If a conclusion only holds at exactly 10%, the reader should know. Recording sizes in D34 makes the rerun mechanical.
+
+**Pros.** Free. Shows whether the result hangs on one number.
+
+**Cons.** More tables. At 20%, some traps become controls, so the control set changes between reruns.
+
+**Alternatives.** One threshold only (hides fragility); a continuous curve over thresholds (more than 34 questions can support).
+
+**Limits.** L2.
+
+---
+
+## Part H. Owner instructions after Checkpoint 0 (2026-11-28)
+
+### D38. An open-weight model as the second labeler, plus a mechanical re-derivation
+
+**Decision.** This replaces the human labeler in D36, at the owner's request to use something open source. If a human labeler becomes available later, they are added and both are reported. Every label then gets two independent checks.
+
+1. **Mechanical re-derivation.** A script recomputes each label from the figures recorded in the answer key and the D12 rule: the size against the threshold, plus the categorical cases. A mismatch means the rule was applied wrongly or the figures were recorded wrongly.
+2. **Open-weight model labeler.**
+   - **Setup.** An open-weight LLM from a different family than Claude, run on the owner's machine through an open-source local runner, with the weights pinned by checksum and greedy decoding, so a rerun gives the same labels.
+   - **Input.** It labels all 34 questions blind from the agent-facing question, the full text of the relevant filing sections (whole notes, not quotes the owner chose, so the owner cannot steer it), the D12 rule and the category definitions. It never sees the owner's labels, `companies.yaml` or the held-out file.
+   - **Output.** Per question: comparable yes or no, trap categories, the passage it relied on, and its size estimate.
+
+**Its role is narrow.**
+- Its labels never become ground truth. Each disagreement is re-read in the filing by the owner and settled with a quote, and the cause is recorded as owner error, labeler error or rule ambiguity. Owner errors are fixed.
+- **Gate:** if 3 or more disagreements (about 10%) trace to rule ambiguity, the D12 rule is revised and every question relabelled before sealing. Raw agreement and kappa are still reported, but they are not a gate, because a low kappa against a model may reflect the model, not the rule.
+- Results are also reported on the questions where the owner and the model agreed from the start.
+- It is not an LLM judge. It checks the answer key before any agent runs and never scores an agent's output, so rule 5 is unchanged.
+
+**Choosing the model (day 3).** From model cards, not memory: open weights; a license that allows this use; a context window long enough for a full filing note; runs on the owner's laptop. Candidate families to check include Qwen, Llama, Mistral and OLMo. The runner (for example Ollama or llama.cpp) and the model's details are recorded in a new entry when chosen.
+
+**Why.** Open weights mean anyone can rerun the exact labeler and get the same labels, which a human labeler cannot offer. A different model family from Claude reduces shared blind spots with the agents. The mechanical check catches arithmetic and rule-application errors for free.
+
+**Pros.** Free and available now. Reproducible by anyone. Independent of the Claude family and of the owner's first reading.
+
+**Cons.**
+- Not an accounting expert, and it can misread filings.
+- Models small enough for a laptop are weaker than frontier models.
+- Slow on a CPU with long filing text (run time not yet measured).
+- All LLMs may share web training data, so the independence is partial.
+- The owner still settles disagreements, which brings owner judgment back at the last step. The required quote and recorded cause limit that.
+
+**Alternatives.**
+- A human labeler: the strongest check, but none is available. Kept as an optional addition.
+- A closed model from another vendor: not open, not rerunnable, and it costs money.
+- A second Claude model: same family as the agents.
+- The mechanical check alone: catches arithmetic, not misreadings.
+- Public review after the run only: cannot change a sealed result. It is still offered as errata after day 7.
+
+**Limits.** L24.
+
+### D39. Sealed evaluation files stay out of git until the sealed run
+
+**Decision.** The test questions, the test answer key, the second labeler's test labels and `holdout.yaml` live in gitignored folders, `eval/sealed/` and `comparability/sealed/`. Only their SHA-256 hashes are committed, inside the lock. Dev questions and the dev answer key are committed normally. After the sealed run the owner decides whether to publish the sealed files. If published, they carry a canary string: a unique marker asking that the text not be used to train models, a convention used by some public benchmarks (to verify before use).
+
+**Why.** A public answer key before the run could be read by anyone or end up in a future model's training data. A committed hash proves the files did not change, without publishing them. The kickoff prompt asked for the hash to be committed, not the file.
+
+**Pros.** No exposure before the run. Still verifiable after it.
+
+**Cons.** Until then, the files exist only on the owner's machine, so they can be lost. Reviewers cannot inspect the test set in advance. Mitigation: backup copies outside the repo; a restored file proves itself by its hash.
+
+**Alternatives.** Commit everything (exposure); encrypt the files inside the repo (key management and complexity for little gain); never publish (the result cannot be checked).
+
+**Limits.** L26.
+
+### D40. Private notes stay out of the repo
+
+**Decision.** The owner's personal notes, summaries written for the owner, and practice material live only in the gitignored `local/` folder. Tracked files keep the technical reasoning (decisions, pros, cons, alternatives, limits, risks), which any reviewer of an evaluation expects. Short personal summaries first written into D1 to D37 were moved to `local/private-notes.md`, and the decision template no longer has that field.
+
+**Why.** Owner instruction: nothing committed should help someone else present this project as their own.
+
+**Pros.** The public repo reads as engineering documentation. The owner's notes stay private.
+
+**Cons.** Two places to keep in step. Local notes are not backed up by git, so the owner should back them up.
+
+**Alternatives.** A separate private repo for the notes (possible later); keeping them in this repo (rejected by the owner).
+
+**Limits.** The public technical reasoning still explains the design in full. That is intended, because a reviewer needs it.
