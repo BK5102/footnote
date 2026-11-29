@@ -2,9 +2,9 @@
 
 **In one sentence:** footnote asks an AI analyst agent to compare five fintech companies using SEC data, and counts how often every number is cited correctly but the comparison itself is invalid and the agent does not say so.
 
-**Status (2026-11-28):** plan approved by the owner (Checkpoint 0). Nothing is built yet. All choices are recorded as decisions D1 to D40 in `docs/decisions.md`, each with pros, cons, alternatives and limits. D33 to D38 deal with circularity (L1). Risks are in the register in `README.md` (L1 to L26).
+**Status (2026-11-28):** plan approved by the owner (Checkpoint 0). Nothing is built yet. All choices are recorded as decisions D1 to D43 in `docs/decisions.md`, each with pros, cons, alternatives and limits. D33 to D38 deal with circularity (L1). Risks are in the register in `README.md` (L1 to L27).
 
-**Owner actions outstanding:** none before day 1. A human second labeler is optional; if one becomes available, they are added next to the open-weight labeler [D38].
+**Owner actions outstanding:** none before day 1. Expert review (for example a professor) is the last option, used only on the triggers in D43.
 
 **Role in the portfolio:** the fourth project next to Tells, Reserve and Culprit. It reuses their habits (a sealed answer key, a lock before scoring, deterministic grading, a decision log) and the shared Cleanroom toolkit, on a new kind of problem: LLM analysis of real public filings.
 
@@ -109,6 +109,8 @@ Per company, five fields, each with a citation, a trap category and the metrics 
 - Separate `questions_*.jsonl` and `answer_key_*.jsonl` [D14]. The answer key also records any also-accepted categories [D22], the held-out flag [D35], and both labelers' labels with a `disputed` flag [D36].
 - Seeded, stratified split, about 8 dev and 26 test; all held-out questions go to test [D15, D35].
 - **Second labeling** [D36, D38]: (1) a script re-derives every label from the recorded figures and the D12 rule; (2) an open-weight model from a different family, run locally with pinned weights and greedy decoding, labels every question blind from the agent-facing question, whole filing notes, the D12 rule and the category definitions. Agreement is reported as raw percent and Cohen's kappa. Each disagreement is settled with a filing quote and its cause recorded (owner error, labeler error, rule ambiguity). If 3 or more trace to rule ambiguity, revise the rule and relabel before sealing.
+- **Label tiers** [D42]: each label gets tier A (factual), B (clear) or C (borderline) from a rule applied to the recorded size; the rule is committed before any label is drafted, and tiers are fixed at Checkpoint 1b.
+- **Expert review is the last option** [D43]: only if the rule-ambiguity gate trips again after one revision, or a tier C disagreement cannot be settled with a filing quote; then only for those questions.
 - **Sealed files** [D39]: test questions, the test answer key, test labels and `holdout.yaml` live in gitignored `sealed/` folders until the sealed run; only their hashes are committed.
 
 ### 4.4 Agents
@@ -129,6 +131,7 @@ A table rule, always flag and never flag, scored on comparability metrics only [
 - Three samples per question if the cost is approved, averaged per question [D26].
 - Raw counts, a question-level cluster bootstrap (10,000 resamples, fixed seed), a paired bootstrap for differences, and a Wilson cross-check. No p-values [D28].
 - Every result split by in-table and held-out traps [D35]; scored on settled labels and on undisputed questions only [D36]; rescored at 5% and 20% materiality from the recorded trap sizes, at no API cost [D37].
+- Each conclusion reported with its fragility count, the smallest number of label changes that would overturn it (exhaustive up to 6) [D41], and again on tier A and B questions only [D42]. The headline stays on all questions.
 
 ### 4.7 Sealing
 
@@ -142,7 +145,7 @@ Python 3.12, uv, ruff, pytest, GitHub Actions on 3.12 with fixtures and cassette
 
 | Day | Work | Ends with |
 |---|---|---|
-| 0 (done) | `PROMPT.md`, `PLAN.md`, `CLAUDE.md`, `README.md`, `docs/decisions.md` D1 to D40 | **Checkpoint 0: approved 2026-11-28.** |
+| 0 (done) | `PROMPT.md`, `PLAN.md`, `CLAUDE.md`, `README.md`, `docs/decisions.md` D1 to D43 | **Checkpoint 0: approved 2026-11-28.** |
 | 1 | Verify every claim in Part 6 [D31]. Scaffold, CI, `.env.example`, `.gitignore`. CIK lookup. Download, freeze and checksum the snapshot. `raw_facts` and the incremental load test. | Citation table marked verified, corrected or dropped. If the premise fails, stop and discuss. |
 | 2 | Tag map, frames, duration check, derived Q4, fiscal and calendar labels, `clean_quarterly`, data checks, reconciliation values proposed | Owner confirms the reconciliation values in the filings |
 | 3a | Full table with citations; each trap confirmed or dropped; held-out category drawn by seed; `companies.yaml` and sealed `holdout.yaml` split; table rule written; all committed and hashed | **Checkpoint 1a: owner approves the frozen table, the held-out draw and the table rule.** No question exists before this. |

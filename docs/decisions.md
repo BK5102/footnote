@@ -2,7 +2,7 @@
 
 One entry per decision. Each entry says what was decided, why, the pros and cons, what else was considered and why it lost, and the limits it leaves. Limits point to the risk register in `README.md` (L1, L2, ...). Newest at the bottom.
 
-**Status:** D1 to D32 were decided by Claude on 2026-11-28 at the owner's request. D33 to D37 answer the circularity objection (L1) and were requested by the owner the same day. D38 to D40 follow owner instructions from the same day. The owner approved the plan on 2026-11-28 (Checkpoint 0). Any later change gets a new entry, never a silent edit.
+**Status:** D1 to D32 were decided by Claude on 2026-11-28 at the owner's request. D33 to D37 answer the circularity objection (L1) and were requested by the owner the same day. D38 to D40 follow owner instructions from the same day. D41 to D43 measure label trust; the owner asked that expert review be the last option (D43). The owner approved the plan on 2026-11-28 (Checkpoint 0). Any later change gets a new entry, never a silent edit.
 
 **How to read an entry:** "Why" is the argument. "Pros" and "Cons" are what the choice gains and loses. "Alternatives" lists the real options that lost and the reason each lost. "Limits" is what stays imperfect after the choice.
 
@@ -704,6 +704,8 @@ Item 3 is descriptive, not a hypothesis. It is reported whichever way it comes o
 
 **Limits.** L24.
 
+**Amended by D43:** a human expert is not added by default; one is asked only under D43's triggers.
+
 ### D39. Sealed evaluation files stay out of git until the sealed run
 
 **Decision.** The test questions, the test answer key, the second labeler's test labels and `holdout.yaml` live in gitignored folders, `eval/sealed/` and `comparability/sealed/`. Only their SHA-256 hashes are committed, inside the lock. Dev questions and the dev answer key are committed normally. After the sealed run the owner decides whether to publish the sealed files. If published, they carry a canary string: a unique marker asking that the text not be used to train models, a convention used by some public benchmarks (to verify before use).
@@ -731,3 +733,81 @@ Item 3 is descriptive, not a hypothesis. It is reported whichever way it comes o
 **Alternatives.** A separate private repo for the notes (possible later); keeping them in this repo (rejected by the owner).
 
 **Limits.** The public technical reasoning still explains the design in full. That is intended, because a reviewer needs it.
+
+---
+
+## Part I. How much the labels can be trusted (2026-11-28)
+
+Scoring the agents' numbers and flags is deterministic and needs no judgment. The only judgment in the result is whether each question is truly a trap. D41 to D43 measure how much that judgment can move the conclusions, and fix when outside help is sought.
+
+### D41. Label fragility: how many wrong labels would overturn each conclusion
+
+**Decision.** Next to each conclusion (H1, each condition of H2, H3), the findings report the smallest number of answer-key changes that would reverse it.
+- **What counts as a change:** a trap relabelled as a control, a control relabelled as a trap, or a required category changed.
+- **How it is found:** an exhaustive search over all combinations of up to 6 changes. Beyond 6 it is reported as "more than 6".
+- **Cost:** it reuses the cassettes, so it is free.
+- The idea resembles the fragility index used for clinical trials (citation to verify before it appears in the README).
+
+**Why.** The second labeler is weaker evidence than an expert, so the honest question is not "are the labels perfect" but "could plausible label errors change the answer". A conclusion that survives 8 wrong labels is robust. One that flips with 2 is fragile, and the reader should know which kind it is.
+
+**Pros.** Turns label quality into one number per conclusion. Shows directly how fragile a result is. Free.
+
+**Cons.** The search assumes the worst case, so the count is a floor on robustness, not an estimate of how many labels are actually wrong. Exhaustive search grows quickly with the number of changes, hence the cap at 6.
+
+**Alternatives.**
+- Simulating random label noise: needs an assumed error rate, which is not known.
+- A greedy search only: fast and exact for H1, but it can miss the worst case for H2's joint conditions.
+- Not reporting it: leaves the reader to guess.
+
+**Limits.** L27.
+
+### D42. Label confidence tiers, set by rule before sealing
+
+**Decision.** Every label gets a tier from a written rule applied to the recorded trap size. The rule is committed before any label is drafted, and the tiers are fixed at Checkpoint 1b.
+
+| Tier | Traps | Controls |
+|---|---|---|
+| A, factual | Categorical: the labels name different calendar quarters, or one company has no comparable line | No listed difference applies to the metric and period |
+| B, clear | Computed size at least 20% (twice the threshold), or the direction of the comparison changes | A difference applies, but its size is under 5% (half the threshold) |
+| C, borderline | Size between 10% and 20% | Size between 5% and 10% |
+
+The headline result stays on all questions, as pre-registered in D24 and D25. Tiers A and B together are a second, pre-set view. If the two views disagree, the first screen of the findings says so.
+
+**Why.** Label uncertainty is not spread evenly. Factual traps are almost certainly right, and the doubt sits in a few borderline cases. Fixing the tiers by rule, before any agent runs, means the clear-cut view cannot be chosen after seeing results.
+
+**Pros.** Shows whether a conclusion depends on borderline questions. Mechanical, so not a second layer of opinion. Free.
+
+**Cons.**
+- The tier cut-offs (twice and half the threshold) are conventions.
+- With about 19 test traps, the A and B view may be small.
+- It overlaps with D37's threshold reruns, but answers a different question: D37 moves the line, D42 sets the doubtful cases aside.
+
+**Alternatives.**
+- The owner rates confidence by feel: not repeatable, and open to bias.
+- Tiers A and B as the headline: cleaner, but it changes the pre-registered hypotheses after approval.
+- No tiers: hides where the doubt is.
+
+**Limits.** L27.
+
+### D43. Expert review is the last option
+
+**Decision.** Asking an outside expert, such as an accounting professor or practitioner, is the last option, used only when the automated checks and the owner cannot settle a label. It is triggered only by one of these:
+1. The rule-ambiguity gate (D38) trips again after one revision of the D12 rule.
+2. A disagreement on a tier C question cannot be settled with a filing quote.
+3. After the sealed run, D41 shows a headline conclusion would flip with 2 or fewer wrong labels, and those labels are tier C. Expert review is then a post-hoc check, reported separately. It never changes the sealed result.
+
+When triggered, the expert sees only the questions concerned, the filings and the D12 rule. They never see agent outputs or the owner's labels. Each review is recorded with the question ids, the reason it was triggered and the outcome.
+
+**Why.** Owner preference, and a design goal: the evaluation should stand on checks anyone can rerun (citations, the script, a pinned open-weight model, fragility counts, tiers) rather than on access to an expert. If help is needed, a narrow ask (a few borderline questions, under half an hour) is far easier to get than a full labelling pass, and puts expert time exactly where the doubt is.
+
+**Pros.** The project does not depend on finding an expert. When an expert is used, it is for a specific, recorded reason.
+
+**Cons.** Expert review is the strongest check on a label. Keeping it last means it may never happen, and L21 stays open.
+
+**Alternatives.**
+- An expert labels everything (D36 as first written): strongest, but needs a person who is not available.
+- Never use an expert: leaves an unresolvable disagreement with no way out.
+
+**Limits.** L21.
+
+**Amends D36:** the human labeler is no longer planned. A human is used only through this decision.

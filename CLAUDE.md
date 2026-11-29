@@ -7,8 +7,8 @@ Read this first in every session. It says what the project is, how it is laid ou
 footnote tests whether an AI analyst agent notices when two fintech numbers are not comparable. Two agents (a baseline with raw SEC data, and one that must consult a cited comparability table) answer peer-comparison questions about SoFi, Affirm, Upstart, Block and PayPal. Three free rule-based references (a table rule, always flag, never flag) are scored alongside them. A deterministic scorer counts "right number, wrong comparison" (RNWC) errors: every figure matches the filing, but the comparison is invalid and the agent does not flag it.
 
 - `PLAN.md`: what gets built and when.
-- `docs/decisions.md`: why each choice was made (D1 to D40 so far; D33 to D38 deal with circularity).
-- `README.md`: the summary, the design table, the circularity safeguards, and the risk register (L1 to L26).
+- `docs/decisions.md`: why each choice was made (D1 to D43 so far; D33 to D38 deal with circularity, D41 to D43 with label trust).
+- `README.md`: the summary, the design table, the circularity safeguards, and the risk register (L1 to L27).
 - `PROMPT.md`: the kickoff prompt and how it was changed.
 
 Plain-English summary: two stopwatches can both be right while one runner ran a 5K and the other a 10K. footnote checks whether the AI notices the race was different.
@@ -107,7 +107,8 @@ None exist yet. They are added as each day's work lands, and this section is upd
 19. **The held-out category stays hidden** (D35). `comparability/sealed/holdout.yaml` is sealed like the answer key: no agent, tool, prompt or the table rule may read it, and a test proves it. Its category name stays in the fixed category list both agents see.
 20. **The second labeler is blind** (D36, D38). The open-weight labeler gets only the agent-facing questions, whole filing notes, the D12 rule and the category definitions, never the owner's labels, `companies.yaml` or `holdout.yaml`. Pin its weights by checksum and use greedy decoding. Run the mechanical re-derivation on every label. Settle each disagreement with a filing quote and record its cause. Do not seal if 3 or more disagreements trace to rule ambiguity. The labeler never scores an agent's answer.
 21. **Sealed files never enter git before the sealed run** (D39). Test questions, the test answer key, test labels and `holdout.yaml` live in gitignored `sealed/` folders. Commit only their hashes. Check `git status` before every commit.
-22. **Report in the fixed order** (D33): H1, H2, footnote against the table rule, false alarms on noted controls, H3, agreement and robustness, sensitivity. Every result is split by in-table and held-out traps.
+22. **Report in the fixed order** (D33): H1, H2, footnote against the table rule, false alarms on noted controls, H3, agreement and robustness, sensitivity. Every result is split by in-table and held-out traps, and carries its fragility count (D41) and its tier A and B view (D42).
+23. **Expert review is the last option** (D43). Never propose asking a professor or other expert unless one of D43's triggers has fired, and then only for the questions concerned.
 
 ## Claude API facts this project depends on
 

@@ -28,7 +28,7 @@ None yet. The test set will be scored exactly once, after the scorer and the que
 ## Limits on the first screen
 
 - **Small and descriptive.** About 26 test questions: about 15 traps the table covers, 4 it deliberately leaves out, and 7 controls. Results describe this set; they are not significance tests.
-- **One person's judgment.** The same person writes the comparability table and the answer key. Several safeguards measure how much that matters instead of hiding it (see "Threat to validity: circularity" below). The second labeler is an open-weight model, not a human expert.
+- **One person's judgment.** The same person writes the comparability table and the answer key. Several safeguards measure how much that matters instead of hiding it (see "Threat to validity: circularity" below). The second labeler is an open-weight model, not a human expert. Asking a professor or other outside expert is the last option, used only for specific labels the automated checks cannot settle (D43).
 - **Likely an underestimate.** The answer format has a "comparable" field, which nudges both agents to think about comparability, so real unprompted error rates are probably higher.
 - **One model, five companies, eight quarters, one frozen snapshot.**
 
@@ -42,7 +42,7 @@ The full register of risks and limits is below.
 2. **Comparability table.** One entry per company, every field citing the filing: revenue basis, presentation, fiscal year end, revenue components, non-operating items. It is frozen before any question is written. One trap category, drawn at random, is kept out of the version the agent sees.
 3. **Questions.** 34 owner-approved questions in plain analyst wording: about 20 traps the table covers, 4 in the held-out category, and 10 controls. Every label cites the filing, not the table. An open-weight model from a different family labels them blind, and a script re-derives every label from the recorded figures. Test questions and answers stay out of the public repo until the sealed run; only their hashes are committed.
 4. **Contestants.** A baseline agent with SQL and fact lookup. A footnote agent with the same tools plus the table, which it must consult. Three free rule-based references: a table rule, always flag, never flag.
-5. **Scoring.** Plain code, no LLM judge: values against the data, the comparable flag and trap categories against the answer key.
+5. **Scoring.** Plain code, no LLM judge: values against the data, the comparable flag and trap categories against the answer key. Each conclusion is reported with how many wrong labels it would take to overturn it, and again on the clear-cut questions alone.
 6. **Sealing.** Lock and hash everything, run the test once, then open the answer key.
 
 ## Design choices and why
@@ -91,6 +91,9 @@ Each row is one decision. The full reasoning, with pros, cons, alternatives and 
 | D38 | Labeler type | Open-weight model from a different family, run locally and pinned, plus a script that re-derives labels | A human, a closed model, a second Claude | Free, available, rerunnable by anyone | Not an accounting expert |
 | D39 | Sealed files | Test questions and answers gitignored until the run; hashes committed | Commit everything | Nothing about the test set is public early | Files live on one machine |
 | D40 | Local notes | Personal notes kept out of the repo | Keep in repo | Owner instruction | Two places to keep in step |
+| D41 | Fragility | Smallest number of wrong labels that would overturn each conclusion | Random-noise simulation, nothing | One number for how much label quality matters | A worst-case floor, not an estimate |
+| D42 | Label tiers | A factual, B clear, C borderline, set by rule before sealing; A and B as a second view | Confidence by feel, no tiers | Shows if a result rests on borderline labels | Cut-offs are conventions |
+| D43 | Expert review | Last option, only on set triggers and only for the questions concerned | Expert labels everything | No dependence on access to an expert | May never happen |
 
 ## Threat to validity: circularity
 
@@ -102,9 +105,11 @@ The same person writes the comparability table and the answer key, so the agent 
 | The table was shaped to fit the questions | The table is frozen and hashed before any question exists. Every label cites the filing and a computed size, never the table | D34 |
 | The test only covers traps the table lists | One trap category, drawn at random, is left out of the table; held-out questions show whether the agent copies or has learned to look | D35 |
 | The labels reflect a misreading of a filing | An open-weight model labels every question blind and a script re-derives every label; disagreements are settled with a filing quote; results are rerun without disputed questions | D36, D38 |
+| A few label errors decide the result | Each conclusion reports how many wrong labels would overturn it, and is shown again on clear-cut (tier A and B) questions only | D41, D42 |
+| No expert has checked the labels | An outside expert (for example a professor) is the **last option**: asked only if the automated checks and a filing quote cannot settle a label, or if the result turns out to hang on 2 or fewer borderline labels, and then only for those questions | D43 |
 | "Material" was drawn to suit the result | Results are rerun at 5% and 20% | D37 |
 
-These safeguards do not make the labels objectively true. They make them cited, reproducible, independently checked and stress-tested.
+These safeguards do not make the labels objectively true. They make them cited, reproducible, independently checked and stress-tested, and they show how much any remaining label error could matter.
 
 ## Risk and limitations register
 
@@ -132,12 +137,13 @@ Each risk has an ID used in `docs/decisions.md`. "Remaining" is what stays true 
 | L18 | DuckDB SQL can read files, including the answer key | A leak would void the result | Separate agent database, external access off, escape tests (D18) | Depends on the DuckDB settings working as documented, which tests check |
 | L19 | Refusals and API errors mid-run | Lost answers | Counted as wrong; no fallback model; no reruns | A few answers may be lost |
 | L20 | Model behaviour can change under the same ID over time | Hard to reproduce later | Dates and request IDs recorded; cassettes kept | Live reruns may differ |
-| L21 | No independent accounting expert reviews the table or key | Errors of interpretation can go unnoticed | Citations on every field; quotes kept; open for public review | Single reviewer |
+| L21 | No independent accounting expert reviews the table or key by default | Errors of interpretation can go unnoticed | Citations on every field; quotes kept; fragility counts and tiers show how much errors could matter (D41, D42); expert review as the last option on set triggers (D43) | Expert review may never happen |
 | L22 | The motivation's citations are not verified yet | The framing could be wrong | Verified on day 1 before building (D31) | Open until day 1 |
 | L23 | The held-out test rests on 4 questions, and the held-out category's name is still in the list both agents see | H3 is a hint, not evidence; the name is a mild nudge | Reported as counts only; the nudge is the same for both agents; only categories invisible in the data are eligible | Weak signal |
 | L24 | The second labeler is an open-weight LLM, not an accounting expert; it can misread filings, may share web training data with other LLMs, and the owner still settles disagreements | Label errors can survive; agreement is weaker evidence than agreement with a human expert | Blind input of whole filing notes; pinned weights and greedy decoding so anyone can rerun it; a script re-derives every label; each disagreement settled with a quote and its cause recorded; a rule-ambiguity gate (D38) | Not expert review. A human labeler is added if one becomes available |
 | L25 | Rescoring at 5% and 20% changes which questions count as controls | Hard to compare reruns directly | Each rerun reports its own counts; reruns are descriptive only | Sensitivity, not proof |
 | L26 | Sealed test files exist only on the owner's machine until the run | Loss before the run; no outside review of the test set in advance | Backups outside the repo; committed hashes prove a restored file is unchanged (D39) | Reviewers see the test set only afterwards |
+| L27 | Fragility counts assume the worst case, and tier cut-offs are conventions | A count can understate robustness; the tier A and B view may be small | Both pre-set before sealing; reported next to, not instead of, the headline | Descriptive aids only |
 
 ## Related work (all unverified until day 1)
 
