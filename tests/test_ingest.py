@@ -237,3 +237,15 @@ def test_raw_facts_records_source_file_and_hash(tmp_path):
     assert len(sources) == 1
     assert sources[0][0] == "companyfacts_synthetic_v1.json"
     assert len(sources[0][1]) == 64
+
+
+def test_user_agent_from_env_rejects_placeholder(monkeypatch):
+    from footnote import sec
+
+    monkeypatch.setattr(sec, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setenv("SEC_USER_AGENT", "your-project-name your-email@example.com")
+    with pytest.raises(MissingUserAgentError):
+        sec.user_agent_from_env()
+    monkeypatch.delenv("SEC_USER_AGENT")
+    with pytest.raises(MissingUserAgentError):
+        sec.user_agent_from_env()

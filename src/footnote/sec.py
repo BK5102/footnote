@@ -27,7 +27,7 @@ def user_agent_from_env() -> str:
     """Read SEC_USER_AGENT from the environment, loading .env first if present."""
     load_dotenv(ROOT / ".env", override=False)
     value = os.environ.get("SEC_USER_AGENT", "").strip().strip('"')
-    if not value or "@" not in value:
+    if not value or "@" not in value or "example.com" in value:
         raise MissingUserAgentError(
             "Set SEC_USER_AGENT in .env, for example "
             '"your-project-name your-email@example.com" (see .env.example).'
