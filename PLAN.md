@@ -2,9 +2,9 @@
 
 **In one sentence:** footnote asks an AI analyst agent to compare five fintech companies using SEC data, and counts how often every number is cited correctly but the comparison itself is invalid and the agent does not say so.
 
-**Status (2026-11-28):** plan approved by the owner (Checkpoint 0). Nothing is built yet. All choices are recorded as decisions D1 to D44 in `docs/decisions.md`, each with pros, cons, alternatives and limits. D33 to D38 deal with circularity (L1). Risks are in the register in `README.md` (L1 to L28).
+**Status (2026-11-28):** plan approved (Checkpoint 0). Day 1 is mostly done: sources verified, scaffold and ingestion code built and tested, CI passing. The SEC snapshot is not downloaded yet; it waits for the owner to set `SEC_USER_AGENT` in `.env`. All choices are recorded as decisions D1 to D44 in `docs/decisions.md`, each with pros, cons, alternatives and limits. D33 to D38 deal with circularity (L1), D41 to D43 with label trust. Risks are in the register in `README.md` (L1 to L28). The dated progress log is `CHANGELOG.md`.
 
-**Owner actions outstanding:** none before day 1. Expert review (for example a professor) is the last option, used only on the triggers in D43.
+**Owner actions outstanding:** set `SEC_USER_AGENT` in `.env` to your project name and contact email (the download step refuses the placeholder). Expert review (for example a professor) is the last option, used only on the triggers in D43.
 
 **Role in the portfolio:** the fourth project next to Tells, Reserve and Culprit. It reuses their habits (a sealed answer key, a lock before scoring, deterministic grading, a decision log) and the shared Cleanroom toolkit, on a new kind of problem: LLM analysis of real public filings.
 
@@ -143,17 +143,17 @@ Python 3.12, uv, ruff, pytest, GitHub Actions on 3.12 with fixtures and cassette
 
 ## Part 5. Day plan with checkpoints
 
-| Day | Work | Ends with |
-|---|---|---|
-| 0 (done) | `PROMPT.md`, `PLAN.md`, `CLAUDE.md`, `README.md`, `docs/decisions.md` D1 to D43 | **Checkpoint 0: approved 2026-11-28.** |
-| 1 | Verify every claim in Part 6 [D31]. Scaffold, CI, `.env.example`, `.gitignore`. CIK lookup. Download, freeze and checksum the snapshot. `raw_facts` and the incremental load test. | Citation table marked verified, corrected or dropped. If the premise fails, stop and discuss. |
-| 2 | Tag map, frames, duration check, derived Q4, fiscal and calendar labels, `clean_quarterly`, data checks, reconciliation values proposed | Owner confirms the reconciliation values in the filings |
-| 3a | Full table with citations; each trap confirmed or dropped; held-out category drawn by seed; `companies.yaml` and sealed `holdout.yaml` split; table rule written; all committed and hashed | **Checkpoint 1a: owner approves the frozen table, the held-out draw and the table rule.** No question exists before this. |
-| 3b | 34 questions and answer key drafted with the owner, labels from filings only, test files in `eval/sealed/`; seeded split; open-weight labeler chosen from model cards and run blind; mechanical re-derivation; disagreements settled | **Checkpoint 1b: owner approves the questions, answer key, also-accepted categories and agreement result.** A CPU run of the labeler over long filing text may take hours (not yet measured). |
-| 4 | Recheck the Claude API docs; sandboxed tools and escape tests; harness, cassettes, cost caps; dev-set runs only; measure cost per answer | Measured cost for the sealed run. Ask before any run over 5 dollars. |
-| 5 | Scorer, formula parser, metrics, reference contestants, intervals; tests on hand-written cassettes; lock, test question hash, vault | **Checkpoint 2: owner approves the lock.** |
-| 6 | One sealed test run; `docs/findings.md`; a comps table and one example memo from each agent on the same question | **Checkpoint 3: owner approves starting the sealed run** (it spends money and cannot be redone). |
-| 7 | README result section, related work from verified sources only, DISE as future work, `START_HERE.md` | Owner review |
+| Day | Work | Ends with | Status |
+|---|---|---|---|
+| 0 | `PROMPT.md`, `PLAN.md`, `CLAUDE.md`, `README.md`, `docs/decisions.md` D1 to D43 | **Checkpoint 0: approved 2026-11-28.** | Done 2026-11-28 |
+| 1 | Verify every claim in Part 6 [D31]. Scaffold, CI, `.env.example`, `.gitignore`. CIK lookup. Download, freeze and checksum the snapshot. `raw_facts` and the incremental load test. | Citation table marked verified, corrected or dropped. If the premise fails, stop and discuss. | In progress: sources, scaffold, client, snapshot and load code, tests and CI done. Left: CIK lookup, snapshot download, load, a trimmed real fixture. Blocked on `SEC_USER_AGENT` |
+| 2 | Tag map, frames, duration check, derived Q4, fiscal and calendar labels, `clean_quarterly`, data checks, reconciliation values proposed | Owner confirms the reconciliation values in the filings | Not started |
+| 3a | Full table with citations; each trap confirmed or dropped; held-out category drawn by seed; `companies.yaml` and sealed `holdout.yaml` split; table rule written; all committed and hashed | **Checkpoint 1a: owner approves the frozen table, the held-out draw and the table rule.** No question exists before this. | Not started |
+| 3b | 34 questions and answer key drafted with the owner, labels from filings only, test files in `eval/sealed/`; seeded split; open-weight labeler chosen from model cards and run blind; mechanical re-derivation; disagreements settled | **Checkpoint 1b: owner approves the questions, answer key, also-accepted categories and agreement result.** A CPU run of the labeler over long filing text may take hours (not yet measured). | Not started |
+| 4 | Recheck the Claude API docs; sandboxed tools and escape tests; harness, cassettes, cost caps; dev-set runs only; measure cost per answer | Measured cost for the sealed run. Ask before any run over 5 dollars. | Not started |
+| 5 | Scorer, formula parser, metrics, reference contestants, intervals; tests on hand-written cassettes; lock, test question hash, vault | **Checkpoint 2: owner approves the lock.** | Not started |
+| 6 | One sealed test run; `docs/findings.md`; a comps table and one example memo from each agent on the same question | **Checkpoint 3: owner approves starting the sealed run** (it spends money and cannot be redone). | Not started |
+| 7 | README result section, related work from verified sources only, DISE as future work, `START_HERE.md` updated | Owner review | Not started |
 
 ## Part 6. Source verification
 

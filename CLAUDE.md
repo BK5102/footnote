@@ -11,6 +11,8 @@ footnote tests whether an AI analyst agent notices when two fintech numbers are 
 - `README.md`: the summary, the design table, the circularity safeguards, and the risk register (L1 to L28).
 - `PROMPT.md`: the kickoff prompt and how it was changed.
 
+**Where things stand:** read the Status line and Part 5 status column in `PLAN.md`, and the latest entry in `CHANGELOG.md`, at the start of every session. Update both, and the README status line, at the end of any session that changes the project.
+
 Plain-English summary: two stopwatches can both be right while one runner ran a 5K and the other a 10K. footnote checks whether the AI notices the race was different.
 
 ## Who you are working with
@@ -57,10 +59,10 @@ The owner's personal notes, summaries written for the owner, and practice materi
 
 ```
 footnote/
-  CLAUDE.md  PROMPT.md  PLAN.md  START_HERE.md  README.md
+  CLAUDE.md  PROMPT.md  PLAN.md  START_HERE.md  README.md  CHANGELOG.md
   pyproject.toml  uv.lock  .env.example
   src/footnote/
-    config.py  cli.py
+    config.py  cli.py  sec.py (polite SEC client)
     ingest.py         SEC company-facts download, snapshot checksums, raw_facts, incremental load
     clean.py          tag map, frames, duration check, derived Q4, clean_quarterly
     checks.py         data checks that fail loudly, cited allowlists
@@ -73,7 +75,7 @@ footnote/
                       sealed/ (gitignored until the run: questions_test.jsonl  answer_key_test.jsonl  labeler_b_test.jsonl)
   local/              gitignored: private notes (D40)
   configs/            default.yaml  test.yaml
-  docs/               decisions.md  findings.md
+  docs/               decisions.md  sources.md  findings.md
   data/               gitignored except checksums.sha256
   tests/              fixtures/ (trimmed public company-facts JSON, hand-written cassettes)
 ```

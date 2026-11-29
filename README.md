@@ -2,7 +2,7 @@
 
 Does an AI analyst notice when two fintech numbers are not comparable? footnote tests LLM agents on peer comparisons built from SEC XBRL data, where every figure can be cited correctly and the comparison can still be wrong.
 
-**Status (2026-11-28): day 1 in progress.** Sources verified; data ingestion being built. No agent runs, no results yet.
+**Status (2026-11-28): day 1 of 7, mostly done.** Sources are verified (`docs/sources.md`). The SEC ingestion code, tests and CI are built. The data snapshot is not downloaded yet. No agent runs, no results. Progress log: `CHANGELOG.md`. To run it yourself: `START_HERE.md`.
 
 ## The question
 
@@ -163,7 +163,10 @@ Verified on 2026-11-28; details and quotes in `docs/sources.md`.
 
 | File | What it is |
 |---|---|
-| `PLAN.md` | What gets built, the day plan, checkpoints, unverified claims |
+| `START_HERE.md` | Setup and the commands to run, in order |
+| `CHANGELOG.md` | What was done, by date |
+| `PLAN.md` | What gets built, the day plan with status, checkpoints |
+| `docs/sources.md` | Every cited claim with its verification status and quote |
 | `docs/decisions.md` | Every decision with pros, cons, alternatives and limits |
 | `CLAUDE.md` | Working rules for Claude Code in this repo |
 | `PROMPT.md` | The kickoff prompt, how it was interpreted, and reusable prompts |
